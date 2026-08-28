@@ -1,59 +1,64 @@
 # wazuh-maldoc-detection-lab
 L1 SOC Analyst Lab: Detecting Microsoft Word Macro Execution &amp; Payload Staging using Wazuh &amp; Sysmon.
-### 01_powershell_attack_execution.png
-* **Event Type:** Attack Simulation / Execution Phase
-* **Process Info:** `powershell.exe`
-* **Command Executed:** Downloads `Invoke-MalDoc.ps1` via TLS 1.2, builds VBA macro logic, and invokes `WINWORD.EXE`.
-* **Analyst Note:** Demonstrates the initial attack execution stage on the victim host (`windows-11`). PowerShell is used as a living-off-the-land binary (LotL) to dynamically construct and trigger the malicious document payload.
 
----
 
-### 02_sysmon_event_viewer_logs.png
-* **Event Type:** Endpoint Telemetry Logging
-* **Log Channel:** `Microsoft-Windows-Sysmon/Operational`
-* **Captured Events:** Event ID 1 (Process Creation), Event ID 3 (Network Connection), Event ID 11 (File Creation), Event ID 22 (DNS Query).
-* **Analyst Note:** Confirms active endpoint monitoring on the host. Sysmon successfully captured and logged the full chain of activity generated during the execution window.
+# Incident Response Security Alerts
 
----
+### **Alert 1: PowerShell Script Execution Artifact Dropped**
 
-### 03_sysmon_eid11_powershell_details.png
-* **Event Type:** File Creation Artifact (Sysmon Event ID 11)
-* **Process Info:** `powershell.exe` (PID: `9864`)
-* **Dropped Artifact:** `C:\Users\vboxuser\AppData\Local\Temp\__PSScriptPolicyTest_kkxkt5d5.zam.ps1`
-* **Analyst Note:** Captures PowerShell's initial execution sequence. When PowerShell initializes, it generates temporary policy test scripts in the user's `Temp` directory to evaluate language mode and AppLocker policy enforcement.
-
----
-
-### 04_sysmon_eid3_network_connect.png
-* **Event Type:** Outbound Network Connection (Sysmon Event ID 3)
-* **Process Info:** `powershell.exe` (PID: `9864`)
-* **Destination:** `185.199.110.133:443` (`cdn-185-199-110-133.github.com`)
-* **Analyst Note:** Captures outbound HTTPS traffic from the endpoint to GitHub infrastructure, corresponding to the initial download of the Atomic Red Team payload dependency.
-
----
-
-### 05_wazuh_threat_hunting_dashboard.png
-* **Event Type:** SIEM Alert Correlation Overview
-* **Agent Info:** `windows-pc` (`192.168.100.52`)
-* **Triggered Rules:** Rule ID **92213** (Level 15 - Critical) & Rule ID **92207** (Level 12 - High).
-* **Analyst Note:** Validates log ingestion and correlation by the Wazuh Manager (`azer-VirtualBox`). The SIEM successfully processed raw Sysmon logs from the Windows agent and generated high-severity alerts.
-
----
-
-### 06_wazuh_alert_92213_details.png
-* **Alert ID:** `1787913321.342401` | **Wazuh Rule ID:** `92213` (Level 15 - Critical)
+* **Alert ID:** `1787913321.342401`
+* **Wazuh Rule ID:** `92213` *(Level 15 - Critical)*
 * **Description:** Executable file dropped in folder commonly used by malware.
-* **MITRE ATT&CK:** T1105 - Ingress Tool Transfer
-* **Process Info:** `powershell.exe` (PID: `9864`)
+* **MITRE ATT&CK:** [T1105 - Ingress Tool Transfer](https://attack.mitre.org/techniques/T1105/) *(Command and Control)*
+* **Process Info:** `powershell.exe` *(PID: 9864)*
 * **Dropped Artifact:** `C:\Users\vboxuser\AppData\Local\Temp\__PSScriptPolicyTest_kkxkt5d5.zam.ps1`
-* **Analyst Note:** SIEM parsed the temporary file creation event from `powershell.exe` as high-risk due to file creation occurring within the user `AppData\Local\Temp` directory.
+
+> **Analyst Note:** This event triggers when PowerShell initializes AppLocker/Constrained Language Mode checks, validating that the setup script executed successfully on the host.
 
 ---
 
-### 07_wazuh_alert_92207_winword_details.png
-* **Alert ID:** `1787913336.345597` | **Wazuh Rule ID:** `92207` (Level 12 - High)
+### **Alert 2: Malicious JScript File Created by Word Macro**
+
+* **Alert ID:** `1787913336.345597`
+* **Wazuh Rule ID:** `92207` *(Level 12 - High)*
 * **Description:** Executable file dropped in `Users\Public` folder.
-* **MITRE ATT&CK:** T1105 - Ingress Tool Transfer
-* **Process Info:** `WINWORD.EXE` (PID: `2552`)
+* **MITRE ATT&CK:** [T1105 - Ingress Tool Transfer](https://attack.mitre.org/techniques/T1105/) *(Command and Control)*
+* **Process Info:** `WINWORD.EXE` *(PID: 2552)*
 * **Dropped Artifact:** `C:\Users\Public\art.jse`
-* **Analyst Note:** Highlights primary maldoc behavior: Microsoft Word writing an executable script file (`.jse`) to `C:\Users\Public`, a common staging path used by adversaries for stage-two execution.
+
+> **Analyst Note:** `WINWORD.EXE` dropping an executable file (`.jse`) into a publicly writeable directory (`C:\Users\Public`) is high-confidence malicious behavior typical of initial access payloads attempting stage-two payload staging.
+
+
+
+### 1. Benefits of Using the Temp Folder (Temporary Files)
+
+* **Bypassing Privileges:** Any standard user has permission to write to and execute files within the `Temp` folder without requiring Administrator privileges.
+* **Blending into the Noise:** Legitimate programs, such as web browsers and applications, create thousands of temporary files in this folder every day, making it difficult for less experienced analysts to identify a malicious file among them.
+* **Self-Cleaning:** This makes it easier for an attacker to erase traces or have files automatically removed when the system restarts, without leaving obvious evidence.
+
+---
+
+### 2. Benefits of Creating Script Files (such as `.jse`, `.vbs`, `.ps1`) in Public Folders
+
+* **Bypassing Extension Restrictions:** Scripts are executed by trusted system utilities, such as `wscript.exe` or `powershell.exe`, allowing an attacker to execute complex commands without having to upload an `.exe` file that antivirus software might immediately scan.
+* **Persistence:** Public folders such as `C:\Users\Public` ensure that the attacker can access and modify the file or have it invoked by any other user account that logs into the same machine.
+* **Initial Dropper Phase:** Macro code in Word documents has limited capabilities, so it may write an external script (such as `art.jse`) that operates as a separate payload responsible for communicating with an external Command-and-Control (C2) server or installing a larger malicious program.
+
+
+
+
+### **Alert 3: PowerShell Outbound Network Connection & Temp Script Creation**
+
+* **Sysmon Event ID 3 (Network Connection):**
+  * **Timestamp:** `10:35:04 UTC`
+  * **Process:** `powershell.exe`
+  * **Protocol:** `TCP` *(Port 443 - HTTPS)*
+  * **Destination IP:** `185.199.110.133` (`cdn-185-199-110-133.github.com`)
+
+* **Sysmon Event ID 11 (File Creation):**
+  * **Timestamp:** `10:35:15 UTC`
+  * **Process:** `powershell.exe`
+  * **Created Artifact:** `C:\Users\vboxuser\AppData\Local\Temp\__PSScriptPolicyTest_kkxkt5d5.zam.ps1`
+
+> **Analyst Note:** The sequence indicates that `powershell.exe` initiated an outbound HTTPS connection to download external content (hosted via GitHub CDN), immediately followed by local execution policy validation (`__PSScriptPolicyTest`). This activity strongly points to automated script staging/retrieval via a remote web request.
+
